@@ -1,0 +1,4 @@
+# Versions used for the v3 image check.
+pytsk3==20260715
+regipy==6.3.0
+LnkParse3==1.6.0
