@@ -1,5 +1,6 @@
 """Small shared helpers; no origin-specific assumptions."""
 from __future__ import annotations
+
 from datetime import datetime, timezone
 import re
 import sys

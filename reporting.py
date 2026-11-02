@@ -35,5 +35,28 @@ def print_volume_report(report):
     if len(history['events']) > 100:
         print('  Console limited to 100 events; --json includes all collected events.')
     print_shortcut_report(report)
+    chain = report.get('lineage', [])
+    if chain:
+        print('\nReverse lineage (selected file -> earliest on-host origin):')
+        for step, node in enumerate(chain):
+            where = node.get('node', ['?'])[0] if node.get('node') else node.get('reason', '')
+            print(f"  [{step}] {where}  ({node.get('label', '-')})")
+            if node.get('creator_image'):
+                print(f"        created by process: {node['creator_image']}")
+            if node.get('kind') == 'archive':
+                dl = ' [downloaded archive]' if node.get('archive_downloaded') else ''
+                print(f"        extracted from: {node.get('extracted_from')}{dl} (member: {node.get('member')}, hash {'MATCH' if node.get('member_hash') == 'match' else 'not confirmed'})")
+            if node.get('kind') == 'acquisition':
+                for url in node.get('source_urls', []):
+                    print(f"        acquired from: {url}")
+            if node.get('reason'):
+                print(f"        note: {node['reason']}")
+    for link in report.get('download_links', []):
+        print(f"\nBrowser-download link for MFT {link['target_mft_reference']}: {link['label'].upper()}")
+        print(f"  Evidence families: {', '.join(link['families']) or 'none'}")
+        for url in link['source_urls']:
+            print(f'  Source URL: {url}')
+        for conflict in link['conflicts']:
+            print(f'  CONFLICT: {conflict}')
     for warning in report['warnings']:
         print('NOTE: ' + warning)

@@ -1,5 +1,6 @@
 """Shared NTFS change history; useful for every origin detector."""
 from __future__ import annotations
+
 from collections import Counter
 from datetime import datetime
 import re
@@ -7,7 +8,10 @@ import struct
 from core.constants import CHUNK, FRN_MASK
 from core.utils import filetime, normalize_path, warn
 from core.mft import record_summary
-import pytsk3
+try:
+    import pytsk3
+except ImportError:
+    pytsk3 = None
 
 REASONS = {
     0x1: 'DATA_OVERWRITE', 0x2: 'DATA_EXTEND', 0x4: 'DATA_TRUNCATION',

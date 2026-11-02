@@ -20,6 +20,12 @@ from usb.registry import get_usb_history, get_mountpoints
 from usb.correlation import link_device_registry, device_timeline_context
 from usb.shortcuts import scan_shortcuts
 from reporting import print_volume_report
+from core.extract import sha256_image, sha256_inode
+from network_downloads.zone_identifier import collect_zone_identifier
+from network_downloads.browser_history import collect_browser_downloads
+from network_downloads.correlation import assess_download_origin
+from provenance import build_lineage
+from core.evtx import collect_sysmon, collect_from_path
 
 
 def main(argv=None):
@@ -36,6 +42,10 @@ def main(argv=None):
     parser.add_argument('--list-partitions', action='store_true')
     parser.add_argument('--offset', type=int, help='Restrict to filesystem at this BYTE offset')
     parser.add_argument('--json', dest='json_path', help='Write complete report to a NEW JSON file')
+    parser.add_argument('--skip-image-hash', action='store_true', help='Skip SHA-256 of the whole image (faster; flagged in report)')
+    parser.add_argument('--sysmon-evtx', help='Use this extracted Sysmon .evtx instead of the one inside the image')
+    parser.add_argument('--skip-sysmon', action='store_true', help='Do not read Sysmon; lineage/download use only disk artifacts')
+    parser.add_argument('--skip-zip-scan', action='store_true', help='Do not hash-index archives on the volume (faster; disables content-based extraction matching)')
     parser.add_argument('--usn-max-mb', type=int, default=0, help='Limit journal tail bytes scanned; 0 means all surviving data')
     args = parser.parse_args(argv)
     if not args.list_partitions and not args.target:
@@ -51,7 +61,11 @@ def main(argv=None):
     except Exception as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         return 1
-    report = {'image': str(Path(args.image).resolve()), 'target': args.target,
+    image_hash = None
+    if not args.list_partitions and not args.skip_image_hash:
+        progress('Hashing evidence image (SHA-256) ...')
+        image_hash = sha256_image(args.image)
+    report = {'image': str(Path(args.image).resolve()), 'image_sha256': image_hash, 'target': args.target,
               'generated_utc': datetime.now(timezone.utc).isoformat(), 'volumes': [],
               'limitations': [
                   'MFT names are current/surviving metadata, not a complete filename history.',
@@ -64,6 +78,8 @@ def main(argv=None):
                   'Content-change events describe writes, not previous file contents or an exact content diff.',
                   'Shortcut and registry associations are evidence candidates; no numerical USB-origin score is assigned.'
               ]}
+    if args.skip_image_hash:
+        report['limitations'].append('Image SHA-256 was skipped at the analyst\'s request (--skip-image-hash).')
     try:
         for volume in volumes:
             print(f"Readable volume: offset={volume['offset']} bytes | {'NTFS' if volume['ntfs'] else 'non-NTFS'} | {volume['label']}")
@@ -84,7 +100,34 @@ def main(argv=None):
                 mountpoints = get_mountpoints(volume)
                 registry_links = link_device_registry(usb, mountpoints)
                 shortcuts = scan_shortcuts(volume, matches, history, args.target, registry_links)
-                item = {'device_timeline_context': device_timeline_context(matches, registry_links),
+                progress('Hashing target candidates, reading Zone.Identifier and browser history ...')
+                hashes = {}
+                for rec in matches:
+                    # Hash each candidate so identity rests on content, not on the filename.
+                    try:
+                        hashes[rec['reference']] = sha256_inode(volume, rec['inode'])
+                    except Exception as exc:
+                        volume['warnings'].append(f"Could not hash MFT {rec['reference']}: {exc}")
+                zone = collect_zone_identifier(volume, matches)
+                browser = collect_browser_downloads(volume, matches)
+                if args.skip_sysmon:
+                    sysmon_events = []
+                elif args.sysmon_evtx:
+                    sysmon_events = collect_from_path(args.sysmon_evtx, state=volume)
+                else:
+                    sysmon_events = collect_sysmon(volume)
+                downloads = []
+                for rec in matches:
+                    paths = volume['paths'].get(rec['inode'], [])
+                    one = {'hits': [h for h in browser['hits'] if h['locator']['target_mft_reference'] == rec['reference']]}
+                    zone_one = [z for z in zone if z['locator']['mft_reference'] == rec['reference']]
+                    link = assess_download_origin(paths, hashes.get(rec['reference'], {}).get('sha256'),
+                                                  zone_one, one, sysmon_events, history)
+                    downloads.append(dict(link, target_mft_reference=rec['reference']))
+                lineage = build_lineage(volume, matches, sysmon_events, history, hashes, zone, browser, scan_archives=not args.skip_zip_scan)
+                item = {'hashes': hashes, 'lineage': lineage, 'zone_identifier': zone, 'browser_databases': browser['databases'],
+                        'browser_hits': browser['hits'], 'download_links': downloads,
+                        'device_timeline_context': device_timeline_context(matches, registry_links),
                         'mountpoints': mountpoints, 'registry_links': registry_links, 'shortcuts': shortcuts, 'offset': volume['offset'], 'mft_stats': volume['mft_stats'],
                         'match_type': match_type, 'matches': [record_summary(volume, r) for r in matches],
                         'usb': usb, 'history': history, 'warnings': volume['warnings']}
