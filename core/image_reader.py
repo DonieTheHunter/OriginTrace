@@ -1,4 +1,3 @@
-"""Read-only image access, partition discovery and artifact reads."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -10,10 +9,6 @@ except ImportError:
 
 
 def discover_volumes(image_path, offset=None):
-    # A disk can hold several partitions; Windows might not be the first one.
-    # Try the readable partitions and keep their byte offsets so evidence stays tied to its volume.
-    if pytsk3 is None:
-        raise RuntimeError('pytsk3 is missing. Run: python -m pip install pytsk3 regipy LnkParse3')
     if Path(image_path).suffix.lower() in {'.vmdk', '.e01', '.vhd', '.vhdx', '.qcow2'}:
         raise RuntimeError('Convert this container to raw/dd first; changing its extension is not conversion.')
     img = pytsk3.Img_Info(str(image_path))

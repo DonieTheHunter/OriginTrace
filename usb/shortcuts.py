@@ -8,7 +8,10 @@ import re
 import warnings
 from core.image_reader import read_artifact
 from core.utils import filetime, warn
-from LnkParse3.lnk_file import LnkFile
+try:
+    from LnkParse3.lnk_file import LnkFile
+except ImportError:
+    LnkFile = None
 
 
 def lnk_timestamp(value):
@@ -88,6 +91,9 @@ def scan_shortcuts(volume, matches, history, query, registry_links):
     # Walk all indexed .lnk files, including Recent shortcuts, without opening targets.
     # Preserve the candidate file reference and the exact shortcut that supplied each clue.
     result = {'status': 'unavailable', 'stats': {}, 'hits': [], 'errors': [], 'parser_warnings': []}
+    if LnkFile is None:
+        warn(volume, 'LnkParse3 missing; install it with python -m pip install LnkParse3')
+        return result
     groups = file_name_groups(matches, history, query)
     stats = Counter()
     for inode, paths in volume['paths'].items():
@@ -120,9 +126,7 @@ def scan_shortcuts(volume, matches, history, query, registry_links):
                 if not candidates:
                     continue
                 drive = ntpath.splitdrive(path)[0].upper()
-                print("DRIVE: ",drive)
                 drive = drive if re.fullmatch(r'[A-Z]:', drive) else None
-                print("DRIVE: ",drive)
                 mappings = [link for link in registry_links if drive and drive in link['drive_letters']]
                 removable = loc.get('r_drive_type') == 2 or 'REMOVABLE' in str(loc.get('drive_type', '')).upper()
                 result['hits'].append({'shortcut_paths': lnk_paths, 'shortcut_inode': inode,

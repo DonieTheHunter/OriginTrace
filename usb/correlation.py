@@ -11,11 +11,15 @@ def device_identity(text):
     match = re.search(r'USBSTOR#([^#]+)#([^#]+)#', text or '', re.I)
     return (match.group(1).casefold(), match.group(2).casefold()) if match else None
 
+
+
 def volume_guid(text):
     # Pull out only a properly shaped volume GUID so it can be compared reliably.
     # Drive letters and filesystem serials are different identifiers.
     match = re.search(r'\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}', text or '', re.I)
     return match.group(0).casefold() if match else None
+
+
 
 def link_device_registry(usb, mountpoints):
     # Equal MountedDevices bytes connect a drive-letter name to a volume name.

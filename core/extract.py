@@ -6,35 +6,18 @@ from core.constants import CHUNK
 
 NTFS_DATA = 0x80
 
-
-def attr_name(info):
-    # pytsk3 returns attribute names as bytes on some builds and str on others.
-    # The unnamed default stream has no name; report it as an empty string.
-    name = info.name
-    if isinstance(name, bytes):
-        name = name.decode('utf-8', 'replace')
-    return name or ''
-
-
-
-def list_data_streams(volume, inode):
-    # List every $DATA attribute on a file: the unnamed one plus any ADS.
-    # Keep type and attribute ID because reads must target the exact attribute.
+def read_named_stream(volume, inode, name, max_size=64 * 1024):
     f = volume['fs'].open_meta(inode=inode)
     streams = []
     for attr in f:
         info = attr.info
         if int(info.type) == NTFS_DATA:
-            streams.append({'name': attr_name(info), 'type': int(info.type),
-                            'id': int(info.id), 'size': int(info.size)})
-    return f, streams
-
-
-
-def read_named_stream(volume, inode, name, max_size=64 * 1024):
-    # Read one alternate data stream such as Zone.Identifier.
-    # Return None when absent; absence is reported by the caller, not treated as an error.
-    f, streams = list_data_streams(volume, inode)
+            name = info.name
+            if isinstance(name, bytes):
+                name = name.decode('utf-8', 'replace')
+            else:
+                name = ''           
+            streams.append({'name': name, 'type': int(info.type), 'id': int(info.id), 'size': int(info.size)})
     for stream in streams:
         if stream['name'].casefold() == name.casefold():
             if stream['size'] < 0 or stream['size'] > max_size:
@@ -48,8 +31,6 @@ def read_named_stream(volume, inode, name, max_size=64 * 1024):
 
 
 def iter_default_stream(volume, inode):
-    # Yield the unnamed $DATA stream in chunks so large files are never loaded at once.
-    # A short read is raised rather than hashed, because a partial hash would be misleading.
     f = volume['fs'].open_meta(inode=inode)
     size = int(f.info.meta.size)
     for start in range(0, size, CHUNK):

@@ -1,31 +1,19 @@
-"""Reverse provenance chain: walk a selected file back through the processes that created it.
-
-Each hop answers two questions from recorded evidence: which process wrote this file,
-and where did that process's executable itself come from. The walk stops at an
-acquisition link (browser download or archive extraction), a missing creator, a loop,
-or the depth limit. Sysmon events are plain dicts using Sysmon's own field names.
-"""
 from __future__ import annotations
-
 from core.mft import find_records
 from core.utils import normalize_path
+from core.extract import sha256_inode
 from network_downloads.correlation import sysmon_field, assess_download_origin
 from archive_extractions.archive import extractor_info, verify_member, find_source_archive
 
 
 def strip_stream(path):
-    # Remove any trailing :stream so an ADS write is matched to its base file.
-    # The stream name never identifies which file was created.
     path = (path or '').replace('/', '\\')
     if len(path) > 2 and ':' in path[2:]:
         path = path[:2] + path[2:].rsplit(':', 1)[0]
     return normalize_path(path).casefold()
 
 
-
 def creator_event(events, target_paths):
-    # Find the Sysmon EID 11 whose TargetFilename is the selected file.
-    # Return the earliest write so a later overwrite does not hide the original create.
     wanted = {strip_stream(p) for p in target_paths}
     hits = [e for e in events if int(sysmon_field(e, 'EventID') or 0) == 11
             and strip_stream(sysmon_field(e, 'TargetFilename')) in wanted]
@@ -35,8 +23,6 @@ def creator_event(events, target_paths):
 
 
 def process_image(events, process_guid):
-    # Resolve a ProcessGuid to the EID 1 that started it, giving the creator's image path.
-    # Without a matching EID 1 the creating executable cannot be named with confidence.
     if not process_guid:
         return None
     for e in events:
@@ -47,8 +33,6 @@ def process_image(events, process_guid):
 
 
 def is_first_appearance(history, reference, utc_time):
-    # Decide whether the creating event is the file's earliest recoverable record.
-    # A USN FILE_CREATE for this reference supports a true create over an overwrite.
     if not reference:
         return None
     reasons = [e.get('reasons', []) for e in history.get('events', []) if e['reference'] == reference]
@@ -61,8 +45,6 @@ def is_first_appearance(history, reference, utc_time):
 
 
 def acquisition_link(volume, paths, reference, sha256, zone_hits, browser, sysmon_events, history):
-    # Ask whether this file is itself an acquisition endpoint (a browser download).
-    # Reuses the download assessor so one labelling rule serves the whole chain.
     zone_one = [z for z in zone_hits if z['locator'].get('mft_reference') == reference]
     browser_one = {'hits': [h for h in browser.get('hits', []) if h['locator'].get('target_mft_reference') == reference]}
     return assess_download_origin(paths, sha256, zone_one, browser_one, sysmon_events, history)
@@ -70,8 +52,6 @@ def acquisition_link(volume, paths, reference, sha256, zone_hits, browser, sysmo
 
 
 def next_archive(volume, sysmon_events, ev11, ev1, paths, sha, extractor, chain, hashes):
-    # Record an extraction link for this file and return the archive to pivot into.
-    # Verified by the ZIP member hash; a missing archive stops the walk as indeterminate.
     verify = verify_member(volume, extractor['archive'], paths, sha, extractor.get('destination'))
     status = verify.get('status')
     label = {'member_hash_match': 'corroborated', 'member_found': 'directly recorded',
@@ -93,8 +73,6 @@ def next_archive(volume, sysmon_events, ev11, ev1, paths, sha, extractor, chain,
 
 
 def archive_by_content(volume, paths, reference, sha, sysmon_events, chain):
-    # Match this file's content to a member of some archive on disk, whatever tool extracted it.
-    # Corroborated when a Sysmon write to this path also exists; directly recorded on hash alone.
     source = find_source_archive(volume, sha)
     if source is None:
         return None, None, None
@@ -104,19 +82,15 @@ def archive_by_content(volume, paths, reference, sha, sysmon_events, chain):
     if ev11:
         locators.append({'artifact': 'Sysmon', 'EventID': 11, 'EventRecordID': sysmon_field(ev11, 'EventRecordID'),
                          'Image': sysmon_field(process_image(sysmon_events, sysmon_field(ev11, 'ProcessGuid')) or {}, 'Image')})
-    chain.append({'node': paths, 'mft_reference': reference, 'kind': 'archive',
-                  'extracted_from': (source['archive_paths'] or [source['member']])[0],
-                  'member': source['member'], 'member_hash': 'match', 'archive_downloaded': source['archive_downloaded'],
-                  'label': 'corroborated' if ev11 else 'directly recorded', 'locators': locators})
+        chain.append({'node': paths, 'mft_reference': reference, 'kind': 'archive', 'extracted_from': (source['archive_paths'] or [source['member']])[0], 'member': source['member'], 'member_hash': 'match', 'archive_downloaded': source['archive_downloaded'], 'label': 'corroborated', 'locators': locators})
+    else:
+        chain.append({'node': paths, 'mft_reference': reference, 'kind': 'archive', 'extracted_from': (source['archive_paths'] or [source['member']])[0], 'member': source['member'], 'member_hash': 'match', 'archive_downloaded': source['archive_downloaded'], 'label': 'directly recorded', 'locators': locators})
     rec = volume['records'][source['archive_inode']]
     return rec['reference'], (source['archive_paths'] or [source['member']]), rec
 
 
 
 def build_lineage(volume, matches, sysmon_events, history, hashes, zone_hits, browser, max_depth=16, scan_archives=True):
-    # Walk from the selected file to its earliest on-host origin, one creator process per hop.
-    # Every node keeps its evidence locators and a label, so no link is asserted as bare fact.
-    from core.extract import sha256_inode
     chain, seen = [], set()
     paths, reference = [], None
     for rec in matches:
@@ -131,8 +105,6 @@ def build_lineage(volume, matches, sysmon_events, history, hashes, zone_hits, br
             break
         seen.add(key)
         if reference and reference not in hashes:
-            # Hash the current node up front so download and archive checks can match on content.
-            # Derive the inode from the file reference (low 48 bits) to avoid plumbing it through.
             try:
                 hashes[reference] = sha256_inode(volume, int(reference) & ((1 << 48) - 1))
             except Exception:
@@ -145,8 +117,6 @@ def build_lineage(volume, matches, sysmon_events, history, hashes, zone_hits, br
                           'families': acq['families'], 'source_urls': acq['source_urls'], 'support': acq['support']})
             break
         if scan_archives:
-            # Content-based extraction check: catches Explorer, 7-Zip, drag-drop - any extractor.
-            # If the file's bytes are a member of an archive on disk, pivot to that archive.
             a_ref, a_paths, a_rec = archive_by_content(volume, paths, reference, sha, sysmon_events, chain)
             if a_rec is not None:
                 paths, reference = a_paths, a_ref
@@ -167,8 +137,6 @@ def build_lineage(volume, matches, sysmon_events, history, hashes, zone_hits, br
         command_line = sysmon_field(ev1, 'CommandLine') if ev1 else None
         extractor = extractor_info(creator_image, command_line) if ev1 else None
         if extractor:
-            # The writer was an archive extractor, so pivot to the archive, not to the extractor.
-            # The member-hash check is what turns this into a corroborated link.
             archive_ref, archive_paths, archive_rec = next_archive(volume, sysmon_events, ev11, ev1, paths, sha, extractor, chain, hashes)
             if archive_rec is None:
                 break

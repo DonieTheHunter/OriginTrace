@@ -1,9 +1,3 @@
-"""Archive-extraction provenance: recognise an extractor process and verify the ZIP member.
-
-Links an extracted file to the archive it came from, keyed on the extractor's command line
-(Expand-Archive -Path/-DestinationPath) and confirmed by hashing the decompressed member
-against the extracted file. A missing archive is reported, never matched by filename alone.
-"""
 from __future__ import annotations
 
 import hashlib
@@ -60,6 +54,7 @@ def member_candidates(extracted_paths, destination):
         names.add(norm.rsplit('/', 1)[-1])
         if dest and norm.casefold().startswith(dest + '/'):
             names.add(norm[len(dest) + 1:])
+            print("Names:", names)
     return {n.replace('\\', '/').lstrip('/') for n in names if n}
 
 
@@ -176,6 +171,7 @@ def build_zip_index(volume, max_zip_bytes=256 * 1024 * 1024, max_total_bytes=102
                             'archive_inode': inode, 'archive_reference': rec['reference'],
                             'archive_paths': volume['paths'].get(inode, []),
                             'member': info.filename, 'archive_downloaded': downloaded})
+                        print(index)
             except Exception as exc:
                 warn(volume, f'Could not index archive inode {inode}: {exc}')
     volume['_zip_member_index'] = index
