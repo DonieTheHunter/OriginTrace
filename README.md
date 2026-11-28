@@ -11,7 +11,7 @@ The examples and screenshots in this manual come from the project's small, synth
 screenshots were made on Linux, so their paths begin with `/`. The test image is not shipped with the tool: use
 your own image, and your file names, paths and results will differ.
 
-In a command, text in angle brackets, such as `<repository URL>`, is a placeholder: replace it, brackets
+In a command, text in angle brackets, such as `<acquisition SHA-256>`, is a placeholder: replace it, brackets
 included, with your own value; in samples of the tool's output, it stands for a value the tool fills in. New to
 the terms? [Section 11](#11-glossary) explains them.
 
@@ -132,12 +132,11 @@ You need **Python** (version: [section 2.1](#21-system-requirements)) and **Git*
 install Git from [git-scm.com](https://git-scm.com/). On Debian, Ubuntu or Kali, run
 `sudo apt install git python3-venv`.
 
-Then, in PowerShell or a terminal, clone the repository (`<repository URL>` is the address of the project's
-GitHub page) and install the packages; on Linux, run `python3 -m venv .venv` and `. .venv/bin/activate` after
-`cd OriginTrace`:
+Then, in PowerShell or a terminal, clone the repository and install the packages; on Linux, run
+`python3 -m venv .venv` and `. .venv/bin/activate` after `cd OriginTrace`:
 
 ```powershell
-git clone <repository URL> OriginTrace
+git clone https://github.com/DonieTheHunter/OriginTrace.git
 cd OriginTrace
 python -m pip install -r requirements.txt
 python main.py --check-install
