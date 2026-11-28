@@ -1,9 +1,5 @@
 # OriginTrace — file origin tracing for Windows NTFS images
 
-> **User manual:** [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) — installation, the graphical front end and
-> the command line step by step, how to read a report, troubleshooting
-> (printable copy: [`docs/USER_MANUAL.pdf`](docs/USER_MANUAL.pdf)).
-
 OriginTrace takes a raw/dd or E01 disk image and a file (full path or just the name), finds every
 matching MFT record, and works out **how that file arrived on the system**:
 
