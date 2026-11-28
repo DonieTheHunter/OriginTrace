@@ -1,0 +1,11 @@
+# Needed only for the test and validation suite, not to run the tool.
+# Versions are the ones the recorded validation runs used.
+# 'evtx' is in requirements.txt since 3.4.1. On Linux python-evtx is installed beside it there; the regression
+# configuration 'python-evtx' reads the logs with it (it is not installed on Windows).
+libscca-python==20260527 # independent Prefetch reader (cross-check; also used by the tool when installed)
+py7zr==1.1.4             # 7z members in the archive index
+olefile==0.47            # independent compound-file reader (Jump List cross-check)
+liblnk-python==20260525  # independent shortcut reader (cross-check)
+dissect.ntfs==3.16       # independent $UsnJrnl reader (cross-check)
+pyflakes                 # static analysis
+pip-audit                # dependency advisories

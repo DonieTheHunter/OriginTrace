@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OriginTrace</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header id="bar">
+  <div class="brand">OriginTrace <span id="version" class="muted"></span></div>
+  <button id="btn-open" type="button" title="Open an evidence image (raw/dd or E01) with a case folder">Open evidence…</button>
+  <button id="btn-trace" type="button" class="primary" disabled title="Work out where the selected file came from">Trace origin of selected file</button>
+  <button id="btn-trace-name" type="button" disabled title="Let the tool look for a file name or path on every volume">Trace by name…</button>
+  <button id="btn-trace-batch" type="button" disabled title="Trace a list of files in one run: the case is read once">Trace several files…</button>
+  <button id="btn-find" type="button" disabled title="Look for a file name in the folders of the selected volume">Find file…</button>
+  <button id="btn-overview" type="button" disabled title="Volumes, drive letters and the state of every evidence source">Evidence overview</button>
+  <button id="btn-options" type="button" disabled title="Options of the runs of this case">Options…</button>
+  <span class="spacer"></span>
+  <button id="btn-about" type="button" title="What the tool cannot show">Limitations</button>
+  <button id="btn-close" type="button" disabled>Close case</button>
+  <button id="btn-quit" type="button" title="End the front end">Quit</button>
+</header>
+<div id="notice">Research prototype. Not validated on real Windows evidence; a result is an aid to an examiner and not a statement of fitness for use in court.</div>
+<div id="installation" hidden></div>
+<main id="work">
+  <aside id="left">
+    <section id="tree-pane" class="pane">
+      <h2>Evidence</h2>
+      <div id="tree" class="scroll" role="tree" aria-label="Volumes and folders of the evidence image"></div>
+    </section>
+    <div class="hsplit" id="split-left-inner" title="Drag to resize"></div>
+    <section id="runs-pane" class="pane">
+      <h2>Results <span id="runs-count" class="muted"></span></h2>
+      <div id="runs" class="scroll" aria-label="Runs of this case"></div>
+    </section>
+  </aside>
+  <div class="vsplit" id="split-left" title="Drag to resize"></div>
+  <section id="right">
+    <section id="listing-pane" class="pane">
+      <div id="listing-head">
+        <div id="crumbs" aria-label="Path of the folder shown"></div>
+        <input id="filter" type="search" placeholder="Filter this folder…" aria-label="Filter the entries of this folder" disabled>
+      </div>
+      <div id="listing-wrap" class="scroll">
+        <table id="listing" aria-label="Entries of the folder">
+          <thead><tr>
+            <th data-sort="name" class="wide">Name</th>
+            <th data-sort="deleted">State</th>
+            <th data-sort="size" class="num">Size</th>
+            <th data-sort="created" title="$STANDARD_INFORMATION creation time, UTC">Created (UTC)</th>
+            <th data-sort="modified" title="$STANDARD_INFORMATION modification time, UTC">Modified (UTC)</th>
+            <th data-sort="changed" title="Time the MFT record was last changed, UTC">Record changed (UTC)</th>
+            <th data-sort="accessed" title="$STANDARD_INFORMATION access time, UTC">Accessed (UTC)</th>
+            <th data-sort="record" class="num">MFT record</th>
+          </tr></thead>
+          <tbody id="listing-body"></tbody>
+        </table>
+        <div id="listing-empty" class="empty">Open an evidence image to begin: “Open evidence…”.</div>
+      </div>
+    </section>
+    <div class="hsplit" id="split-mid" title="Drag to resize"></div>
+    <section id="detail-pane" class="pane">
+      <nav id="tabs" role="tablist" aria-label="Views"></nav>
+      <div id="tab-body" class="scroll" role="tabpanel"></div>
+    </section>
+  </section>
+</main>
+<footer id="status"><span id="status-left"></span><span class="spacer"></span><span id="status-right"></span></footer>
+<div id="menu" class="menu" hidden></div>
+<div id="dialog-layer" hidden></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

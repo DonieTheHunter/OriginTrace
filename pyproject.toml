@@ -1,0 +1,62 @@
+# Packaging metadata of OriginTrace.
+#
+# The supported way to run the tool is unchanged: unpack the release and run `python main.py IMAGE TARGET`
+# from its folder. `python -m pip install .` (in a virtual environment) also installs an `origintrace`
+# command. The tool's modules are top-level modules (main, provenance, timeline, findings, reporting,
+# html_report, origintrace_gui) and packages (core, execution, ..., gui); installed, they keep those names,
+# which is why a virtual environment of their own is advised. `origintrace-gui` starts the graphical front end.
+#
+# The lists of modules and packages below must equal core/audit.py (TOOL_MODULES, TOOL_PACKAGES), which
+# the code digest of every report is computed over; tests/test_packaging.py checks that they do.
+#
+# No licence is declared. Choosing one is a decision for the project's owners (and, for student work,
+# their university); see RESEARCH_PLAN.md, section 7.
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "origintrace"
+dynamic = ["version"]
+description = "File origin tracing for Windows NTFS disk images (research prototype; not validated on real Windows systems)"
+readme = "README.md"
+requires-python = ">=3.10"
+# The versions the recorded validation runs used (requirements.txt).
+dependencies = [
+    "pytsk3==20260715",
+    "regipy==6.5.0",
+    "LnkParse3==1.6.0",
+    "evtx==0.15.0",
+    "python-evtx==0.8.1; sys_platform == \"linux\"",
+    "libewf-python==20260924",
+]
+
+[project.optional-dependencies]
+archives = ["py7zr==1.1.4"]
+prefetch = ["libscca-python==20260527"]
+mail = ["libpff-python==20260926"]
+dev = [
+    "libscca-python==20260527",
+    "py7zr==1.1.4",
+    "olefile==0.47",
+    "liblnk-python==20260525",
+    "dissect.ntfs==3.16",
+    "pyflakes",
+    "pip-audit",
+]
+
+[project.scripts]
+origintrace = "main:main"
+origintrace-gui = "origintrace_gui:main"
+
+[tool.setuptools]
+py-modules = ["main", "provenance", "timeline", "findings", "reporting", "html_report", "origintrace_gui"]
+packages = ["core", "execution", "network_downloads", "archive_extractions", "email_attachments", "usb", "gui"]
+
+# The page of the graphical front end (HTML, style sheet, script) travels with the gui package.
+[tool.setuptools.package-data]
+gui = ["static/*"]
+
+[tool.setuptools.dynamic]
+version = {attr = "core.version.VERSION"}

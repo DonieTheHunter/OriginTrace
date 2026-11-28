@@ -1,17 +1,16 @@
 """USB evidence from offline SYSTEM and per-user registry hives."""
 from __future__ import annotations
 
-import os
 import re
-import tempfile
-from core.constants import CHUNK
-from core.image_reader import read_artifact
+from core.registry import KEY_MISSING, SYSTEM_PATHS, find_hive, hive_outcome, load_hive, time_zone, user_hives
+from core.status import record_status, status_of
 from core.utils import filetime, warn
 try:
     from regipy.registry import RegistryHive
     from regipy.exceptions import RegistryKeyNotFoundException
 except ImportError:
     RegistryHive = None
+    RegistryKeyNotFoundException = KeyError
 
 
 def safe_value(key, name):
@@ -42,20 +41,27 @@ def parse_usb_registry(hive, warnings):
     """Registry last-write times are key changes, not verified connection times."""
     # USBSTOR describes devices, while MountedDevices describes volume mappings.
     # Keep their exact identifiers; a key modification time is not a guaranteed connection time.
-    result = {'devices': [], 'mounted_devices': [], 'active_control_set': None}
+    result = {'devices': [], 'mounted_devices': [], 'active_control_set': None, 'time_zone': None}
     try:
         current = safe_value(hive.get_key(r'\Select'), 'Current')
         if isinstance(current, int):
             result['active_control_set'] = f'ControlSet{current:03d}'
-    except Exception:
+    except KEY_MISSING:
         pass
+    except Exception as exc:
+        warnings.append(f'Select key (active control set) unreadable: {exc}')
     control_sets = [k.name for k in hive.root.iter_subkeys()
                     if re.fullmatch(r'ControlSet\d{3}', k.name, re.I)]
+    # The machine's time zone (core.registry.time_zone) is read from the same hive, from the active set.
+    result['time_zone'] = time_zone(hive, result['active_control_set'] or (sorted(control_sets) or [None])[0], warnings)
     for cs in control_sets:
         key_path = '\\' + cs + r'\Enum\USBSTOR'
         try:
             root = hive.get_key(key_path)
-        except Exception:
+        except KEY_MISSING:
+            continue
+        except Exception as exc:
+            warnings.append(f'USBSTOR key unreadable in {cs}: {exc}')
             continue
         try:
             for device_class in root.iter_subkeys():
@@ -94,42 +100,42 @@ def parse_usb_registry(hive, warnings):
 
 
 
+# The note a volume without a SYSTEM hive gets. In an image with several volumes the note is withdrawn
+# for a volume when another volume holds the hive (main.settle_states): the hive describes the machine.
+NO_SYSTEM_HIVE = 'Allocated SYSTEM hive not found on this volume; USB history unavailable.'
+
+
 def get_usb_history(volume):
     # Use the SYSTEM hive inside the image, not the registry on this computer.
-    # The parser needs a temporary file, which we remove after the read.
+    # Every outcome (library missing, hive absent, unreadable, read in part) is recorded as a state.
     result = {'status': 'unavailable', 'devices': [], 'mounted_devices': []}
+    artifact, source = 'SYSTEM registry hive (USB history)', 'image:/Windows/System32/config/SYSTEM'
     if RegistryHive is None:
         warn(volume, 'regipy missing: USB registry not parsed. Install with python -m pip install regipy')
+        record_status(volume, artifact, 'unsupported', 'regipy is not installed (python -m pip install regipy)', source=source)
         return result
-    candidates = []
-    for path in ('/windows/system32/config/system', '/winnt/system32/config/system'):
-        candidates.extend(volume['path_index'].get(path, []))
-    candidates = [i for i in candidates if volume['records'][i]['allocated']]
-    if not candidates:
-        warn(volume, 'Allocated SYSTEM hive not found on this volume; USB history unavailable.')
+    inode = find_hive(volume, SYSTEM_PATHS)
+    if inode is None:
+        warn(volume, NO_SYSTEM_HIVE)
+        record_status(volume, artifact, 'absent', 'no allocated SYSTEM hive on this volume', source=source)
         return result
-    inode = candidates[0]
-    tmp = None
+    hive, header = load_hive(volume, inode, artifact, source)
+    if hive is None:
+        warn(volume, 'SYSTEM hive parsing failed: ' + ((status_of(volume, artifact, source) or {}).get('detail') or 'unreadable'))
+        return result
+    problems = []
     try:
-        f = volume['fs'].open_meta(inode=inode)
-        size = int(f.info.meta.size)
-        with tempfile.NamedTemporaryFile(delete=False, suffix='.SYSTEM') as out:
-            tmp = out.name
-            for pos in range(0, size, CHUNK):
-                wanted = min(CHUNK, size - pos)
-                data = f.read_random(pos, wanted)
-                if len(data) != wanted:
-                    raise OSError('Short SYSTEM hive read')
-                out.write(data)
-        hive = RegistryHive(tmp)
-        result = parse_usb_registry(hive, volume['warnings'])
+        result = parse_usb_registry(hive, problems)
         result.update(status='parsed', hive_inode=inode)
-        warn(volume, 'SYSTEM transaction logs are not replayed; recent registry changes may be absent.')
     except Exception as exc:
         warn(volume, f'SYSTEM hive parsing failed: {exc}')
-    finally:
-        if tmp is not None:
-            os.remove(tmp)
+        record_status(volume, artifact, 'parse_failed', str(exc), source=source)
+        return result
+    for problem in problems:
+        warn(volume, problem)
+    hive_outcome(volume, artifact, source, header, bool(result['devices'] or result['mounted_devices']),
+                 f"{len(result['devices'])} USBSTOR instance(s), {len(result['mounted_devices'])} MountedDevices value(s)",
+                 errors=problems)
     return result
 
 
@@ -138,32 +144,32 @@ def get_mountpoints(volume):
     # Each user's NTUSER.DAT can remember volumes seen by that user.
     # This is user/volume context, not a list of files copied from those volumes.
     result = {'status': 'unavailable', 'entries': [], 'hives_parsed': 0, 'errors': []}
+    artifact = 'NTUSER.DAT registry hive (MountPoints2)'
     if RegistryHive is None:
+        record_status(volume, artifact, 'unsupported', 'regipy is not installed (python -m pip install regipy)')
         return result
-    for inode, paths in volume['paths'].items():
-        profile_paths = [p for p in paths if re.fullmatch(r'/Users/[^/]+/NTUSER\.DAT', p, re.I)]
-        if not profile_paths or not volume['records'][inode]['allocated']:
+    hives = user_hives(volume)
+    if not hives:
+        record_status(volume, artifact, 'absent', 'no NTUSER.DAT under /Users/<profile> on this volume')
+    for inode, path, profile in hives:
+        source = 'image:' + path
+        hive, header = load_hive(volume, inode, artifact, source)
+        if hive is None:
+            result['errors'].append({'hive_path': path, 'error': (status_of(volume, artifact, source) or {}).get('detail')})
             continue
-        tmp = None
+        result['hives_parsed'] += 1
+        count, errors = 0, []
         try:
-            data = read_artifact(volume, inode, max_size=256 * CHUNK)
-            with tempfile.NamedTemporaryFile(delete=False, suffix='.NTUSER') as out:
-                tmp = out.name
-                out.write(data)
-            hive = RegistryHive(tmp)
-            result['hives_parsed'] += 1
-            try:
-                key = hive.get_key(r'\Software\Microsoft\Windows\CurrentVersion\Explorer\MountPoints2')
-            except RegistryKeyNotFoundException:
-                continue
+            key = hive.get_key(r'\Software\Microsoft\Windows\CurrentVersion\Explorer\MountPoints2')
             for child in key.iter_subkeys():
-                result['entries'].append({'hive_path': profile_paths[0], 'hive_inode': inode,
-                    'profile': profile_paths[0].split('/')[2], 'mount_name': child.name,
-                    'key_last_write_utc': filetime(child.header.last_modified)})
+                result['entries'].append({'hive_path': path, 'hive_inode': inode, 'profile': profile,
+                                          'mount_name': child.name, 'key_last_write_utc': filetime(child.header.last_modified)})
+                count += 1
+        except RegistryKeyNotFoundException:
+            pass
         except Exception as exc:
-            result['errors'].append({'hive_path': profile_paths[0], 'error': str(exc)})
-        finally:
-            if tmp is not None:
-                os.remove(tmp)
+            errors.append(f'MountPoints2 could not be read completely: {exc}')
+            result['errors'].append({'hive_path': path, 'error': str(exc)})
+        hive_outcome(volume, artifact, source, header, bool(count), f'{count} MountPoints2 entr(ies)', errors=errors)
     result['status'] = 'partial' if result['errors'] else ('parsed' if result['hives_parsed'] else 'unavailable')
     return result

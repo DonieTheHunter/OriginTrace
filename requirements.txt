@@ -1,5 +1,22 @@
-# Versions used for the v3 image check.
+# Versions used for the validation runs recorded in VALIDATION.md.
 pytsk3==20260715
-regipy==6.3.0
+regipy==6.5.0
 LnkParse3==1.6.0
-python-evtx==0.7.4
+# Event logs: 'evtx' (a Rust parser) reads about a hundred times faster than python-evtx and is used whenever it is
+# installed. On Windows and macOS ONLY 'evtx' is installed: python-evtx keeps its code in a folder 'Evtx', evtx in a
+# folder 'evtx', and on NTFS (and APFS as macOS formats it) the two names are one folder. On Linux python-evtx is
+# installed beside it as a second reader (the validation compares them). An existing Windows or macOS installation:
+# 'python -m pip uninstall -y python-evtx' first.
+evtx==0.15.0
+python-evtx==0.8.1; sys_platform == "linux"
+# E01 (Expert Witness Format) images. Raw/dd images work without it; an E01 is refused with advice.
+libewf-python==20260924
+
+# Optional (the tool runs without them and says what it skipped):
+#   libscca-python==20260527 - pyscca: second Prefetch reader. Without it the built-in reader is used
+#                             (both read the same values from every sample tested).
+#   libpff-python==20260926 - pypff: matches files against attachments inside PST/OST mail stores.
+#                             .msg and .eml files are handled without it.
+#   py7zr                   - adds .7z archives to the member-hash index.
+#
+# The test and validation suite needs a few more libraries: see requirements-dev.txt.

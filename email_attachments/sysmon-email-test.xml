@@ -1,0 +1,47 @@
+<!--
+  Sysmon configuration for the email-attachment TEST VM (lab use: deliberately verbose).
+  Install:  sysmon64.exe -accepteula -i sysmon-email-test.xml
+  Update:   sysmon64.exe -c sysmon-email-test.xml
+  Any Sysmon 14+ works; run "sysmon64 -s" to see your schema version (4.81 or newer).
+  Grow the log so test events are not overwritten:
+            wevtutil sl Microsoft-Windows-Sysmon/Operational /ms:268435456
+-->
+<Sysmon schemaversion="4.81">
+  <HashAlgorithms>SHA256</HashAlgorithms>
+  <CheckRevocation>False</CheckRevocation>
+  <EventFiltering>
+    <!-- EID 1: every process start (viewer launched by OUTLOOK.EXE with the cached path) -->
+    <RuleGroup name="ProcessCreate" groupRelation="or">
+      <ProcessCreate onmatch="exclude"/>
+    </RuleGroup>
+    <!-- EID 11: who wrote the file (OUTLOOK.EXE = Save As/cache, explorer.exe = drag-drop/extract) -->
+    <RuleGroup name="FileCreate" groupRelation="or">
+      <FileCreate onmatch="include">
+        <Image condition="image">OUTLOOK.EXE</Image>
+        <Image condition="image">olk.exe</Image>
+        <Image condition="image">msedgewebview2.exe</Image>
+        <Image condition="image">explorer.exe</Image>
+        <Image condition="image">msedge.exe</Image>
+        <Image condition="image">chrome.exe</Image>
+        <Image condition="image">powershell.exe</Image>
+        <Image condition="image">7zFM.exe</Image>
+        <TargetFilename condition="contains">\Content.Outlook\</TargetFilename>
+        <TargetFilename condition="contains">\Microsoft\Olk\</TargetFilename>
+        <TargetFilename condition="contains">\Downloads\</TargetFilename>
+        <TargetFilename condition="contains">\Desktop\</TargetFilename>
+        <TargetFilename condition="contains">\Documents\</TargetFilename>
+      </FileCreate>
+    </RuleGroup>
+    <!-- EID 15: Zone.Identifier (Mark-of-the-Web) creation, with the file's SHA-256 and the stream text -->
+    <RuleGroup name="FileCreateStreamHash" groupRelation="or">
+      <FileCreateStreamHash onmatch="exclude"/>
+    </RuleGroup>
+    <!-- EID 26: Outlook deleting its temp copy - keeps the deleted copy's SHA-256 -->
+    <RuleGroup name="FileDeleteDetected" groupRelation="or">
+      <FileDeleteDetected onmatch="include">
+        <TargetFilename condition="contains">\Content.Outlook\</TargetFilename>
+        <TargetFilename condition="contains">\Microsoft\Olk\</TargetFilename>
+      </FileDeleteDetected>
+    </RuleGroup>
+  </EventFiltering>
+</Sysmon>

@@ -7,7 +7,15 @@ import ntpath
 import re
 import warnings
 from core.image_reader import read_artifact
+from core.status import record_status
 from core.utils import filetime, warn
+
+# The 'f' (forward) and 'r' (reverse) folders of a component in the Windows component store
+# (\Windows\WinSxS\<component>\f\ and \r\, Windows 10 1809 and later) hold differentials that rebuild another
+# version of a file. They keep the file's name - a .lnk among them - but they are not shortcuts (they begin with a
+# delta signature such as PA30). 3.5: on the team's Windows 11 image one of them made the shortcut search
+# "incomplete", which made every run "complete with reduced evidence coverage".
+COMPONENT_DELTA_FOLDER = re.compile(r'^/windows/winsxs/[^/]+/[fr]/[^/]+$', re.IGNORECASE)
 try:
     from LnkParse3.lnk_file import LnkFile
 except ImportError:
@@ -87,15 +95,25 @@ def compare_shortcut_metadata(header, rec):
 
 
 
+def component_store_delta(paths):
+    # True when every name of the record lies in an f or r folder of a WinSxS component: a differential of the
+    # component store, not a shortcut. Only a record that is not a valid shortcut is asked; one that is would be
+    # read as a shortcut wherever it lies.
+    return bool(paths) and all(COMPONENT_DELTA_FOLDER.match(path.replace('\\', '/')) for path in paths)
+
+
+
 def scan_shortcuts(volume, matches, history, query, registry_links):
     # Walk all indexed .lnk files, including Recent shortcuts, without opening targets.
     # Preserve the candidate file reference and the exact shortcut that supplied each clue.
     result = {'status': 'unavailable', 'stats': {}, 'hits': [], 'errors': [], 'parser_warnings': []}
+    artifact = 'Shortcut files (.lnk)'
     if LnkFile is None:
         warn(volume, 'LnkParse3 missing; install it with python -m pip install LnkParse3')
+        record_status(volume, artifact, 'unsupported', 'LnkParse3 is not installed (python -m pip install LnkParse3)')
         return result
     groups = file_name_groups(matches, history, query)
-    stats = Counter()
+    stats, set_aside = Counter(), []
     for inode, paths in volume['paths'].items():
         lnk_paths = [p for p in paths if p.casefold().endswith('.lnk')]
         if not lnk_paths:
@@ -104,6 +122,11 @@ def scan_shortcuts(volume, matches, history, query, registry_links):
         try:
             data = read_artifact(volume, inode)
             if len(data) < 76 or data[:4] != b'L\0\0\0' or data[4:20] != bytes.fromhex('0114020000000000c000000000000046'):
+                if component_store_delta(lnk_paths):
+                    stats['shortcuts_considered'] -= 1
+                    stats['component_store_deltas'] += 1
+                    set_aside.append(lnk_paths[0])
+                    continue
                 raise ValueError('Not a valid Shell Link header')
             with warnings.catch_warnings(record=True) as messages:
                 warnings.simplefilter('always')
@@ -151,4 +174,20 @@ def scan_shortcuts(volume, matches, history, query, registry_links):
                 result['errors'].append({'shortcut_paths': lnk_paths, 'inode': inode, 'error': str(exc)})
     result['stats'] = dict(stats)
     result['status'] = 'partial' if stats['failed_or_skipped'] or stats['parsed_with_warnings'] else 'parsed'
+    detail = (f"{stats['shortcuts_considered']} shortcut(s) on the volume, {stats['parsed']} read, "
+              f"{len(result['hits'])} naming the selected file")
+    if stats['component_store_deltas']:
+        # The first three are named (review of 3.5): a damaged real shortcut in such a folder is set aside the same way,
+        # and the examiner can then look at the files with another tool.
+        detail += (f"; {stats['component_store_deltas']} file(s) named .lnk in an f or r folder of the component store "
+                   '(\\Windows\\WinSxS) are differentials of the component store, not shortcuts, and are not counted (' +
+                   '; '.join(sorted(set_aside)[:3]) + (', ...' if len(set_aside) > 3 else '') + ')')
+    if not stats['shortcuts_considered']:
+        record_status(volume, artifact, 'absent', 'no .lnk files on this volume' if not stats['component_store_deltas'] else
+                      'no shortcut on this volume' + detail[detail.index(';'):])
+    elif stats['failed_or_skipped']:
+        examples = '; '.join(f"{(e['shortcut_paths'] or ['?'])[0]}: {e['error']}" for e in result['errors'][:3])
+        record_status(volume, artifact, 'incomplete', f"{detail}; {stats['failed_or_skipped']} could not be read ({examples})")
+    else:
+        record_status(volume, artifact, 'analysed' if result['hits'] else 'analysed_no_results', detail)
     return result
